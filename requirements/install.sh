@@ -99,6 +99,7 @@ USE_MIRRORS=0
 GITHUB_PREFIX=""
 NO_ROOT=0
 NO_INSTALL_RLINF_CMD="--no-install-project"
+WITH_ISAAC_TELEOP=0
 SUPPORTED_TARGETS=("embodied" "agentic" "docs")
 SUPPORTED_ENGINES=("sglang" "vllm")
 SUPPORTED_MODELS=("openvla" "openvla-oft" "openpi" "gr00t" "gr00t_n1d6" "gr00t_n1d7" "dexbotic" "starvla" "lingbotvla" "dreamzero" "cosmos3" "qwen3_vl" "abot_m0" "molmoact2" "evo1" "diffusion")
@@ -162,6 +163,7 @@ Common options:
                            installed torch x cuda x python combo; install manually from
                            https://whl.natten.org instead.
     --install-rlinf        Install RLinf itself into the python.
+    --with-isaac-teleop    Install Isaac Teleop CloudXR + lightweight retargeting support.
 EOF
 }
 
@@ -276,6 +278,10 @@ parse_args() {
                 ;;
             --install-rlinf)
                 NO_INSTALL_RLINF_CMD=""
+                shift
+                ;;
+            --with-isaac-teleop)
+                WITH_ISAAC_TELEOP=1
                 shift
                 ;;
             --no-flash-attn)
@@ -2371,6 +2377,19 @@ install_lerobot() {
         "git+${GITHUB_PREFIX}https://github.com/huggingface/lerobot.git@${LEROBOT_COMMIT}"
 }
 
+install_isaac_teleop() {
+    local py_minor
+    py_minor=$(python -c 'import sys; print(sys.version_info.minor)')
+    if [[ "$(python -c 'import sys; print(int(sys.version_info >= (3, 11)))')" != "1" ]]; then
+        echo "Isaac Teleop requires Python 3.11+; active interpreter is Python 3.${py_minor}." >&2
+        exit 1
+    fi
+    uv pip install \
+        "isaacteleop[cloudxr,retargeters-lite]~=1.0" \
+        --extra-index-url https://pypi.nvidia.com \
+        --prerelease=allow
+}
+
 install_franka_realworld_env() {
     uv sync --extra franka --active "${PLATFORM_UV_SYNC_ARGS[@]}" $NO_INSTALL_RLINF_CMD
     install_lerobot
@@ -3156,6 +3175,11 @@ main() {
     setup_mirror
     apply_torch_override
 
+    if [[ "$WITH_ISAAC_TELEOP" -eq 1 && "$TARGET" != "embodied" ]]; then
+        echo "--with-isaac-teleop is supported only for the embodied target." >&2
+        exit 1
+    fi
+
     case "$TARGET" in
         embodied)
             # validate --model
@@ -3244,6 +3268,10 @@ main() {
             exit 1
             ;;
     esac
+
+    if [[ "$WITH_ISAAC_TELEOP" -eq 1 ]]; then
+        install_isaac_teleop
+    fi
 
     install_platform_extras
     # Last step: env/model pip installs may have downgraded protobuf.

@@ -1,0 +1,80 @@
+defaults:
+  - env/realworld_peg_insertion@env.eval
+  - override hydra/job_logging: stdout
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  searchpath:
+    - file://${oc.env:EMBODIED_PATH}/config/
+
+cluster:
+  num_nodes: 1
+  component_placement:
+    env:
+      node_group: franka
+      placement: 0
+  node_groups:
+    - label: franka
+      node_ranks: 0
+      hardware:
+        type: Franka
+        configs:
+          - robot_ip: ROBOT_IP  # Replace with the Franka FCI IP.
+            node_rank: 0
+
+runner:
+  task_type: embodied
+  logger:
+    log_path: null
+    project_name: rlinf
+    experiment_name: "collect-data-isaac-teleop"
+    logger_backends: ["tensorboard"]
+  num_data_episodes: 20
+  record_task_description: False
+
+env:
+  group_name: "EnvGroup"
+  eval:
+    ignore_terminations: False
+    auto_reset: False
+    no_gripper: False
+
+    # Disable legacy selectors when teleop.provider is present.
+    use_spacemouse: False
+    use_gello: False
+    use_pico: False
+    teleop:
+      provider: isaac_teleop
+      isaac_teleop:
+        hand: right
+        control_threshold: 0.85
+        gripper_close_threshold: 0.5
+        position_scale: 1.0
+        rotation_scale: 1.0
+        # OpenXR (X right, Y up, -Z forward) to Franka base
+        # (X forward, Y left, Z up). Validate at low gain on your setup.
+        xr_to_robot_rotation:
+          - [0.0, 0.0, -1.0]
+          - [-1.0, 0.0, 0.0]
+          - [0.0, 1.0, 0.0]
+        zero_out_xy_rotation: False
+        execution_mode: sync
+        cloudxr:
+          device_profile: Quest3
+          # Set true only after accepting the NVIDIA CloudXR EULA.
+          accept_eula: False
+
+    max_episode_steps: 10000
+    override_cfg:
+      target_ee_pose: TARGET_EE_POSE
+      success_hold_steps: 1
+
+    data_collection:
+      enabled: True
+      save_dir: ${runner.logger.log_path}/collected_data
+      export_format: "pickle"
+      only_success: True
+      robot_type: "panda"
+      fps: 10

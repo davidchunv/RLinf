@@ -15,9 +15,9 @@
 """Realworld smooth-intervene helpers for EnvWorker orchestration.
 
 Bypasses policy inference across action-chunk boundaries while human teleop
-continues. Requires PICO (``env.train.use_pico=True``); SpaceMouse is not
-supported. Env only supplies hold actions; this module owns PolicyOutput dummy
-construction and per-stage continue/skip state.
+continues. Requires a chunk-aware PICO or Isaac Teleop wrapper; SpaceMouse is
+not supported. Env only supplies hold actions; this module owns PolicyOutput
+dummy construction and per-stage continue/skip state.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from rlinf.data.schema.embodied_types import PolicyOutput
+from rlinf.envs.realworld.common.teleop_config import supports_smooth_intervene
 from rlinf.envs.utils import get_env_attr
 
 # Maps forward_inputs observation keys → env_obs keys (from obs_processor).
@@ -170,15 +171,17 @@ class SmoothInterveneController:
                 raise ValueError(
                     "smooth_intervene requires exactly one env per EnvWorker stage"
                 )
-            if not bool(OmegaConf.select(cfg, "env.train.use_pico", default=False)):
+            provider = OmegaConf.select(cfg, "env.train.teleop.provider", default="")
+            use_pico = bool(OmegaConf.select(cfg, "env.train.use_pico", default=False))
+            if not supports_smooth_intervene(provider, use_pico=use_pico):
                 raise ValueError(
-                    "smooth_intervene requires env.train.use_pico=True "
-                    "(PICO-only; SpaceMouse is not supported)"
+                    "smooth_intervene requires PICO or "
+                    "env.train.teleop.provider=isaac_teleop"
                 )
             if bool(OmegaConf.select(cfg, "env.train.use_spacemouse", default=False)):
                 raise ValueError(
                     "smooth_intervene does not support SpaceMouse; "
-                    "set env.train.use_spacemouse=False and use_pico=True"
+                    "set env.train.use_spacemouse=False and use PICO or Isaac Teleop"
                 )
         return cls(stage_num=stage_num, enabled=enabled)
 

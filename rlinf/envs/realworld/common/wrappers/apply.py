@@ -20,6 +20,7 @@ from typing import Any, Mapping, Optional
 
 import gymnasium as gym
 
+from rlinf.envs.realworld.common.teleop_config import configured_teleop_provider
 from rlinf.envs.realworld.common.wrappers.dual_gello_joint_intervention import (
     DualGelloJointIntervention,
 )
@@ -28,6 +29,10 @@ from rlinf.envs.realworld.common.wrappers.gello_intervention import (
     GelloIntervention,
 )
 from rlinf.envs.realworld.common.wrappers.gripper_close import GripperCloseEnv
+from rlinf.envs.realworld.common.wrappers.isaac_teleop_intervention import (
+    DualFrankaTcpIsaacTeleopIntervention,
+    IsaacTeleopIntervention,
+)
 from rlinf.envs.realworld.common.wrappers.keyboard_eval_control_wrapper import (
     KeyboardEvalControlWrapper,
 )
@@ -105,13 +110,31 @@ def apply_single_arm_wrappers(env: gym.Env, cfg: Mapping[str, Any]) -> gym.Env:
     if no_gripper and not is_dex_hand:
         env = GripperCloseEnv(env)
 
-    use_spacemouse = cfg.get("use_spacemouse", True)
-    use_gello = cfg.get("use_gello", False)
-    use_pico = cfg.get("use_pico", False)
+    provider, teleop_cfg = configured_teleop_provider(
+        cfg,
+        legacy_modes=("use_spacemouse", "use_gello", "use_pico"),
+    )
+    if provider is None:
+        use_spacemouse = cfg.get("use_spacemouse", True)
+        use_gello = cfg.get("use_gello", False)
+        use_pico = cfg.get("use_pico", False)
+        use_isaac_teleop = False
+    else:
+        supported = {"none", "spacemouse", "gello", "pico", "isaac_teleop"}
+        if provider not in supported:
+            raise ValueError(
+                f"Unsupported single-arm teleop.provider={provider!r}; "
+                f"expected one of {sorted(supported)}."
+            )
+        use_spacemouse = provider == "spacemouse"
+        use_gello = provider == "gello"
+        use_pico = provider == "pico"
+        use_isaac_teleop = provider == "isaac_teleop"
     _validate_teleop_mode(
         use_spacemouse=use_spacemouse,
         use_gello=use_gello,
         use_pico=use_pico,
+        use_isaac_teleop=use_isaac_teleop,
     )
 
     gripper_enabled = not no_gripper
@@ -147,6 +170,19 @@ def apply_single_arm_wrappers(env: gym.Env, cfg: Mapping[str, Any]) -> gym.Env:
         pico_cfg = dict(cfg.get("pico", {}))
         env = PicoIntervention(env, gripper_enabled=gripper_enabled, **pico_cfg)
 
+    if not env.config.is_dummy and use_isaac_teleop:
+        if is_dex_hand:
+            raise ValueError(
+                "teleop.provider=isaac_teleop currently supports grippers, not "
+                "RLinf dexterous-hand action spaces."
+            )
+        isaac_teleop_cfg = dict(teleop_cfg.get("isaac_teleop", {}) or {})
+        env = IsaacTeleopIntervention(
+            env,
+            gripper_enabled=gripper_enabled,
+            **isaac_teleop_cfg,
+        )
+
     env = _apply_keyboard_wrapper(env, cfg.get("keyboard_reward_wrapper", None))
 
     if cfg.get("use_relative_frame", True):
@@ -163,15 +199,40 @@ def apply_dual_franka_joint_wrappers(env: gym.Env, cfg: Mapping[str, Any]) -> gy
             "no_gripper=True not supported for dual-arm envs (no DualGripperCloseEnv)."
         )
 
-    use_pico = cfg.get("use_pico", False)
-    use_gello_joint = cfg.get("use_gello_joint", False)
+    provider, teleop_cfg = configured_teleop_provider(
+        cfg,
+        legacy_modes=(
+            "use_spacemouse",
+            "use_gello",
+            "use_gello_joint",
+            "use_pico",
+        ),
+    )
+    if provider is None:
+        use_pico = cfg.get("use_pico", False)
+        use_gello_joint = cfg.get("use_gello_joint", False)
+        use_isaac_teleop = False
+    else:
+        supported = {"none", "gello_joint", "pico", "isaac_teleop"}
+        if provider not in supported:
+            raise ValueError(
+                f"Unsupported dual-arm teleop.provider={provider!r}; "
+                f"expected one of {sorted(supported)}."
+            )
+        use_pico = provider == "pico"
+        use_gello_joint = provider == "gello_joint"
+        use_isaac_teleop = provider == "isaac_teleop"
     if cfg.get("use_spacemouse", False) or cfg.get("use_gello", False):
         raise ValueError(
             "Dual-arm Franka envs do not support use_spacemouse=True or "
             "use_gello=True. Use use_gello_joint=True for GELLO-joint teleop "
             "or use_pico=True for dual-arm PICO teleop."
         )
-    _validate_teleop_mode(use_gello_joint=use_gello_joint, use_pico=use_pico)
+    _validate_teleop_mode(
+        use_gello_joint=use_gello_joint,
+        use_pico=use_pico,
+        use_isaac_teleop=use_isaac_teleop,
+    )
 
     if not config.is_dummy and use_gello_joint:
         left_port = cfg.get("left_gello_port", None)
@@ -203,6 +264,19 @@ def apply_dual_franka_joint_wrappers(env: gym.Env, cfg: Mapping[str, Any]) -> gy
             env,
             gripper_enabled=True,
             **pico_cfg,
+        )
+
+    if not config.is_dummy and use_isaac_teleop:
+        if getattr(env.unwrapped, "PER_ARM_ACTION_DIM", None) != 10:
+            raise ValueError(
+                "teleop.provider=isaac_teleop for dual-arm Franka requires "
+                "DualFrankaTcpEnv-v1 with the 20D TCP Rot6D action layout."
+            )
+        isaac_teleop_cfg = dict(teleop_cfg.get("isaac_teleop", {}) or {})
+        env = DualFrankaTcpIsaacTeleopIntervention(
+            env,
+            gripper_enabled=True,
+            **isaac_teleop_cfg,
         )
 
     env = _apply_keyboard_wrapper(env, cfg.get("keyboard_reward_wrapper", None))
