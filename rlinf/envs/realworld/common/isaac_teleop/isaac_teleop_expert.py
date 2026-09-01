@@ -164,6 +164,7 @@ class IsaacTeleopExpert:
         self._session_entered = False
         self._launcher_entered = False
         self._reset_pending = True
+        self._reset_min_frame_id = int(getattr(self._session, "frame_count", 0))
         self._start()
 
     @staticmethod
@@ -312,6 +313,7 @@ class IsaacTeleopExpert:
     def reset(self) -> None:
         """Reset relative-retargeting state on the next device frame."""
         self._reset_pending = True
+        self._reset_min_frame_id = int(getattr(self._session, "frame_count", 0))
 
     def get_action(self) -> IsaacTeleopSample:
         """Poll devices once and return synchronized retargeted values."""
@@ -321,9 +323,20 @@ class IsaacTeleopExpert:
                 reset=True,
                 execution_state=self._execution_state_cls.RUNNING,
             )
-            self._reset_pending = False
 
         result = self._session.step(**step_kwargs)
+        if self._reset_pending:
+            context = getattr(self._session, "last_context", None)
+            execution_events = getattr(context, "execution_events", None)
+            step_info = getattr(self._session, "last_step_info", None)
+            returned_frame_id = getattr(step_info, "returned_frame_id", None)
+            reset_applied = bool(getattr(execution_events, "reset", False))
+            current_reset_applied = returned_frame_id is None or (
+                int(returned_frame_id) >= self._reset_min_frame_id
+            )
+            if reset_applied and current_reset_applied:
+                self._reset_pending = False
+
         return _parse_result(
             result,
             self.sides,

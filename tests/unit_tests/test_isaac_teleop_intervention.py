@@ -49,6 +49,7 @@ for _name, _relative_path in (
     _created_package_stubs[_name] = _package
 
 from rlinf.envs.realworld.common.isaac_teleop.isaac_teleop_expert import (  # noqa: E402
+    IsaacTeleopExpert,
     IsaacTeleopSample,
     _parse_result,
 )
@@ -185,6 +186,64 @@ def test_parse_result_uses_pose_validity_and_squeeze_threshold():
     assert sample.active == {"right": True}
     np.testing.assert_array_equal(sample.deltas["right"], np.arange(6))
     assert sample.grippers["right"] == -1.0
+
+
+def test_reset_is_retried_until_the_current_request_is_acknowledged():
+    class Index:
+        GRIP_IS_VALID = 0
+        SQUEEZE_VALUE = 1
+
+    class Group:
+        is_none = False
+
+        def __init__(self, values):
+            self.values = values
+
+        def __getitem__(self, index):
+            return self.values[index]
+
+    class ExecutionEvents:
+        def __init__(self, *, reset, execution_state):
+            self.reset = reset
+            self.execution_state = execution_state
+
+    class Session:
+        frame_count = 5
+
+        def __init__(self):
+            self.calls = []
+            self.returned_frames = deque([(4, True), (5, True)])
+
+        def step(self, **kwargs):
+            self.calls.append(kwargs)
+            frame_id, reset = self.returned_frames.popleft()
+            self.last_context = SimpleNamespace(
+                execution_events=SimpleNamespace(reset=reset)
+            )
+            self.last_step_info = SimpleNamespace(returned_frame_id=frame_id)
+            return {
+                "right_controller": Group([True, 0.9]),
+                "right_delta": Group([np.zeros(6, dtype=np.float32)]),
+                "right_gripper": Group([1.0]),
+            }
+
+    expert = object.__new__(IsaacTeleopExpert)
+    expert.sides = ("right",)
+    expert.control_threshold = 0.85
+    expert._controller_input_index = Index
+    expert._execution_events_cls = ExecutionEvents
+    expert._execution_state_cls = SimpleNamespace(RUNNING="running")
+    expert._session = Session()
+    expert._reset_pending = True
+    expert._reset_min_frame_id = 5
+
+    expert.get_action()
+    assert expert._reset_pending is True
+
+    expert.get_action()
+    assert expert._reset_pending is False
+    assert len(expert._session.calls) == 2
+    assert all(call["execution_events"].reset for call in expert._session.calls)
 
 
 def test_single_arm_wrapper_normalizes_physical_delta_and_marks_intervention():
